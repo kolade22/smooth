@@ -1620,7 +1620,8 @@ impl App {
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         // Settings keeps its place from page to page, and starts in the middle when opened again.
         if !matches!((self.panel(), &what), (Some(What::Settings(_)), What::Settings(_))) {
-            self.shown.sheet_at = None;
+            self.shown.sheet = None;
+            self.shown.sheet_free = None;
         }
         self.clear_tray_menu();
         self.close_menu();

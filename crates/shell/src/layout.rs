@@ -107,12 +107,6 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 
-/// A panel dragged to `at`, kept wholly on the screen.
-pub fn dragged(ctx: Ctx, s: (f32, f32), at: (f32, f32)) -> Rect {
-    let keep = |v: f32, room: f32| v.clamp(MARGIN, room.max(MARGIN)).round();
-    rect(keep(at.0, ctx.w - s.0 - MARGIN), keep(at.1, ctx.h - s.1 - MARGIN), s.0, s.1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,15 +117,6 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
-    }
-    #[test]
-    fn a_dragged_panel_stays_on_the_screen() {
-        let ctx = screen(1920.0, 1080.0).0;
-        let s = (880.0, 620.0);
-        assert_eq!(dragged(ctx, s, (100.0, 50.0)), rect(100.0, 50.0, s.0, s.1));
-        assert_eq!(dragged(ctx, s, (-500.0, -500.0)), rect(MARGIN, MARGIN, s.0, s.1));
-        let far = dragged(ctx, s, (5000.0, 5000.0));
-        assert_eq!((far.right(), far.bottom()), (ctx.w - MARGIN, ctx.h - MARGIN));
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
