@@ -116,6 +116,8 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// Where Settings was dragged to; `None` leaves it in the middle.
+    pub sheet_at: Option<(f32, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -410,6 +412,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) if shown.sheet_at.is_some() => layout::dragged(cx.ctx, s, shown.sheet_at.unwrap_or_default()),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.

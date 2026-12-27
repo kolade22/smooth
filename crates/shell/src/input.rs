@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// Settings being moved: where in the panel the pointer took hold.
+    Sheet(f32, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -46,6 +48,8 @@ pub enum Grab {
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
+/// How far down from its top edge Settings can be taken hold of.
+const SHEET_HANDLE: f32 = 58.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -176,8 +180,26 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Sheet(dx, dy) => {
+                self.shown.sheet_at = Some((x - dx, y - dy));
+                // Moves the glass without painting Settings again: it does not listen to the clock.
+                self.dirty |= topic::CLOCK;
+            }
             Grab::Window => {}
         }
+    }
+
+    /// Start moving Settings, if the pointer is on the empty strip along its top.
+    fn take_sheet(&mut self, n: usize, h: isize, x: f32, y: f32) {
+        let Some(r) = self.screens[n].surface(Slot::Sheet).map(|s| s.rect) else { return };
+        if y - r.y > SHEET_HANDLE {
+            return;
+        }
+        if wins::foreground() != h {
+            self.keep_open(h);
+        }
+        win::capture(Some(h));
+        self.grab = Grab::Sheet(x - r.x, y - r.y);
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -358,6 +380,8 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if button == Button::Left && slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_))) {
+                self.take_sheet(n, h, x, y);
             } else {
                 self.set_field(self.home_field());
             }
@@ -511,7 +535,8 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            // It stays where it was let go.
+            Grab::Sheet(..) | Grab::Text(..) => {}
         }
     }
 
