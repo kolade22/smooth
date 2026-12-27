@@ -41,6 +41,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// Clearer, with a shine on top and a bright rim.
+    pub liquid: bool,
 }
 
 impl GlassStyle {
@@ -55,7 +57,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, liquid: false })
     }
 }
 
@@ -208,7 +210,16 @@ impl Glass {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let fx = Effect::saturation(
+                        src.cast::<IGraphicsEffectSource>()?,
+                        if s.liquid {
+                            1.8
+                        } else if p.dark {
+                            1.55
+                        } else {
+                            1.35
+                        },
+                    );
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
@@ -240,19 +251,36 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
-        let tint = c.CreateLinearGradientBrush()?;
-        tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        // Offsets and colours, from the top (or the top left corner) down.
+        let gradient = |across: f32, stops: &[(f32, Color)]| -> Result<CompositionLinearGradientBrush> {
+            let b = c.CreateLinearGradientBrush()?;
+            b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            b.SetEndPoint(Vector2 { X: across, Y: 1.0 })?;
+            for (at, colour) in stops {
+                b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(*colour))?)?;
+            }
+            Ok(b)
+        };
+        let (top, bottom) = p.tint;
+        let tint = if s.liquid {
+            // Thinner, so that what is behind shows, with a shine along the top.
+            let (top, bottom) = (top.alpha(top.a * 0.55), bottom.alpha(bottom.a * 0.55));
+            gradient(0.0, &[(0.0, Color::WHITE.alpha(if p.dark { 0.16 } else { 0.35 })), (0.14, top), (1.0, bottom)])?
+        } else {
+            gradient(0.0, &[(0.0, top), (1.0, bottom)])?
+        };
         self.tint.SetBrush(&tint)?;
 
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        let (rim, width) = if s.liquid {
+            // Light catches two opposite corners.
+            let w = Color::WHITE;
+            (gradient(1.0, &[(0.0, w.alpha(0.75)), (0.35, w.alpha(0.16)), (0.65, w.alpha(0.16)), (1.0, w.alpha(0.55))])?, 1.6)
+        } else {
+            (gradient(0.0, &[(0.0, p.rim), (1.0, p.rim.alpha(p.rim.a * 0.3))])?, 1.0)
+        };
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        line.SetStrokeBrush(&rim)?;
+        line.SetStrokeThickness(width)?;
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;

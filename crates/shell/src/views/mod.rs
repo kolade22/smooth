@@ -184,7 +184,17 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
-/// Corner radius of the glass.
+/// Corner radius of the glass as chosen: liquid glass is rounder.
+pub fn corner(st: &State, w: &What, h: f32) -> f32 {
+    let r = radius(w, h);
+    if st.cfg.look.glass == smooth_core::config::Glass::Liquid {
+        (r * 1.3).min(h / 2.0).max(r)
+    } else {
+        r
+    }
+}
+
+/// Corner radius of ordinary glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
