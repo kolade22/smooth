@@ -2,13 +2,14 @@
 use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::sheet::{self, Edges};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Edge, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -39,6 +40,19 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// Settings being moved: where the pointer took hold, on the screen and in the panel,
+    /// and the size it has when not snapped.
+    Sheet {
+        from: (f32, f32),
+        grip: (f32, f32),
+        size: (f32, f32),
+    },
+    /// A border of Settings being pulled, from where and from what shape.
+    Resize {
+        edges: Edges,
+        from: (f32, f32),
+        start: Rect,
+    },
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -46,9 +60,13 @@ pub enum Grab {
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
+/// How far down from its top edge Settings can be taken hold of.
+const SHEET_HANDLE: f32 = 58.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// How far Settings has to be pulled before it moves.
+const SHEET_DRAG: f32 = 4.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -114,6 +132,7 @@ impl App {
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
+                win::resize_cursor(self.sheet_border(n, x, y).map(|(_, e)| (e.left || e.right, e.top || e.bottom, e.left == e.top)));
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -176,8 +195,61 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Sheet { from, grip, size } => {
+                let (from, grip, size) = (*from, *grip, *size);
+                if (x - from.0).hypot(y - from.1) > SHEET_DRAG {
+                    self.move_sheet(n, (x, y), grip, size);
+                }
+            }
+            Grab::Resize { edges, from, start } => {
+                let (edges, from, start) = (*edges, *from, *start);
+                let m = &self.screens[n];
+                self.shown.sheet = Some(sheet::resized((m.ctx.w, m.ctx.h), start, edges, x - from.0, y - from.1));
+                self.shown.sheet_free = None;
+                self.dirty |= topic::CLOCK;
+            }
             Grab::Window => {}
         }
+    }
+
+    /// The border of Settings under the pointer, and the panel it belongs to.
+    fn sheet_border(&self, n: usize, x: f32, y: f32) -> Option<(Rect, Edges)> {
+        if !matches!(self.panel(), Some(What::Settings(_))) || self.shown.menu.is_some() {
+            return None;
+        }
+        let r = self.screens[n].surface(Slot::Sheet)?.rect;
+        Some((r, sheet::edges(r, x, y)?))
+    }
+
+    /// Start moving Settings, if the pointer is on the empty strip along its top.
+    fn take_sheet(&mut self, n: usize, h: isize, x: f32, y: f32) {
+        let Some(r) = self.screens[n].surface(Slot::Sheet).map(|s| s.rect) else { return };
+        if y - r.y > SHEET_HANDLE {
+            return;
+        }
+        let size = self.shown.sheet_free.unwrap_or((r.w, r.h));
+        self.hold_sheet(h, Grab::Sheet { from: (x, y), grip: (x - r.x, y - r.y), size });
+    }
+
+    fn hold_sheet(&mut self, h: isize, grab: Grab) {
+        if wins::foreground() != h {
+            self.keep_open(h);
+        }
+        win::capture(Some(h));
+        self.grab = grab;
+    }
+
+    /// Settings follows the pointer, and snaps while the pointer is at a side of the screen.
+    fn move_sheet(&mut self, n: usize, at: (f32, f32), grip: (f32, f32), size: (f32, f32)) {
+        let ctx = self.screens[n].ctx;
+        let screen = (ctx.w, ctx.h);
+        let snap = sheet::snapped(screen, self.st.cfg.bar.edge == Edge::Bottom, at.0, at.1);
+        self.shown.sheet_free = snap.map(|_| size);
+        // Coming out of a wider shape the pointer must still be on the panel.
+        let grip = (grip.0.min(size.0 - 40.0), grip.1);
+        self.shown.sheet = Some(snap.unwrap_or_else(|| sheet::fitted(screen, rect(at.0 - grip.0, at.1 - grip.1, size.0, size.1))));
+        // Refreshes without painting what has not changed size.
+        self.dirty |= topic::CLOCK;
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -354,10 +426,15 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if let (Button::Left, Slot::Sheet, Some((start, edges))) = (button, slot, self.sheet_border(n, x, y)) {
+            return self.hold_sheet(h, Grab::Resize { edges, from: (x, y), start });
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if button == Button::Left && slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_))) {
+                self.take_sheet(n, h, x, y);
             } else {
                 self.set_field(self.home_field());
             }
@@ -511,7 +588,8 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            // It stays where it was let go.
+            Grab::Sheet { .. } | Grab::Resize { .. } | Grab::Text(..) => {}
         }
     }
 

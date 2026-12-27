@@ -1,6 +1,7 @@
 //! One screen: its two windows, the islands and whatever is open above them.
 use crate::clips::Flight;
 use crate::layout;
+use crate::sheet;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
@@ -116,6 +117,10 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// Where Settings was put and how large; `None` leaves it in the middle.
+    pub sheet: Option<Rect>,
+    /// The size it had before it snapped, to go back to when pulled away.
+    pub sheet_free: Option<(f32, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -410,6 +415,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) if shown.sheet.is_some() => sheet::fitted((cx.ctx.w, cx.ctx.h), shown.sheet.unwrap_or_default()),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -426,7 +432,9 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    // A panel in the user's hand goes where the pointer is: a spring would trail behind.
+                    let held = matches!(p.what, What::Settings(_)) && shown.sheet.is_some();
+                    s.update(&cx, &p.what, r, dirty, if jump || held { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
