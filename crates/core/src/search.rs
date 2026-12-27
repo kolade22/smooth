@@ -95,6 +95,7 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
+        "npm" => ("npm", "https://www.npmjs.com/search?q="),
         _ => return None,
     };
     Some((name, format!("{base}{}", encode(rest))))
@@ -161,6 +162,7 @@ mod tests {
             assert_eq!(as_url(q), None, "{q}");
         }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
+        assert_eq!(shortcut("npm lodash").unwrap().1, "https://www.npmjs.com/search?q=lodash");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
     }
 }
