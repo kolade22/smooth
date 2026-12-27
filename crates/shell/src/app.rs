@@ -10,6 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::battery;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -201,6 +202,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    battery_said: Option<battery::Alert>,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -310,6 +312,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            battery_said: None,
             game: false,
             visible: true,
             listening: None,
@@ -1577,7 +1580,17 @@ impl App {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        self.battery_alert();
         power_source_changed(before, b)
+    }
+    fn battery_alert(&mut self) {
+        let Some(b) = self.st.battery.filter(|_| self.st.cfg.alerts.battery) else { return };
+        let title = match battery::alert(&mut self.battery_said, b.percent, b.plugged) {
+            Some(battery::Alert::Low) => tr("Battery low"),
+            Some(battery::Alert::Charged) if !self.st.cfg.alerts.do_not_disturb => tr("Charged enough to unplug"),
+            _ => return,
+        };
+        self.say(title, &format!("{}%", b.percent));
     }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
